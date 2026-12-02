@@ -23,7 +23,7 @@ mysql = ["laravel-rust/database-mysql"]
 [dependencies]
 laravel-rust = { version = "0.1.4", default-features = false, features = ["database"] }
 laravel_http = { package = "laravel-rust-http", version = "0.1.4", default-features = false, features = ["database"] }
-base64 = "0.22"
+base64 = "0.23"
 form_urlencoded = "1"
 futures-util = "0.3"
 getrandom = { version = "0.4", features = ["sys_rng"] }

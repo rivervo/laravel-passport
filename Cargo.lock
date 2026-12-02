@@ -1793,7 +1793,7 @@ dependencies = [
 name = "laravel-passport"
 version = "0.1.2"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.3",
