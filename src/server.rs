@@ -271,7 +271,6 @@ pub async fn respond_to_access_token_request(request: &TokenRequest) -> Result<T
         "client_credentials" => client_credentials_grant(request, &config).await,
         "password" if config.password_grant_enabled => password_grant(request, &config).await,
         "refresh_token" => refresh_token_grant(request, &config).await,
-        "personal_access" => personal_access_grant(request, &config).await,
         "urn:ietf:params:oauth:grant-type:device_code" if config.device_code_grant_enabled => {
             crate::device::device_code_grant(request, &config).await
         }
@@ -390,16 +389,24 @@ async fn auth_code_grant(
         }
     }
 
+    // `revokeAuthCode()`, done before issuing and only when the code wasn't revoked yet, so two
+    // concurrent requests can't both exchange the same code.
+    let claimed = AuthCode::query()
+        .filter(AuthCode::id.eq(payload.auth_code_id))
+        .filter(AuthCode::revoked.eq(false))
+        .update()
+        .revoked(true)
+        .await
+        .map_err(|error| server_error(&error))?;
+    if claimed == 0 {
+        return Err(OAuthServerException::invalid_grant(
+            "Authorization code has been revoked",
+        ));
+    }
     let token = issue_access_token(config.tokens_expire_in, &client, Some(payload.user_id.clone()), scopes)
         .await
         .map_err(|error| server_error(&error))?;
     let refresh = issue_refresh_token(&token, &client, config)
-        .await
-        .map_err(|error| server_error(&error))?;
-    AuthCode::query()
-        .filter(AuthCode::id.eq(payload.auth_code_id))
-        .update()
-        .revoked(true)
         .await
         .map_err(|error| server_error(&error))?;
     bearer_response(&token, refresh).map_err(|error| server_error(&error))
@@ -513,17 +520,25 @@ async fn refresh_token_grant(
     };
     let scopes = finalize_scopes(scopes, "refresh_token", &client);
 
-    revoke_access_token(&old.access_token_id)
-        .await
-        .map_err(|error| server_error(&error))?;
+    // `revokeRefreshToken()`, only when the token wasn't revoked yet, so two concurrent requests
+    // can't both rotate the same refresh token.
     if config.revoke_refresh_token_after_use {
-        RefreshToken::query()
+        let claimed = RefreshToken::query()
             .filter(RefreshToken::id.eq(old.refresh_token_id))
+            .filter(RefreshToken::revoked.eq(false))
             .update()
             .revoked(true)
             .await
             .map_err(|error| server_error(&error))?;
+        if claimed == 0 {
+            return Err(OAuthServerException::invalid_refresh_token(Some(
+                "Token has been revoked".to_owned(),
+            )));
+        }
     }
+    revoke_access_token(&old.access_token_id)
+        .await
+        .map_err(|error| server_error(&error))?;
     let token = issue_access_token(config.tokens_expire_in, &client, user_id, scopes)
         .await
         .map_err(|error| server_error(&error))?;
@@ -569,6 +584,18 @@ pub(crate) async fn personal_access_client(provider: Option<&str>) -> laravel::R
                 provider.unwrap_or("users")
             ))
         })
+}
+
+/// Issues a personal access token: the separate authorization server PHP gives
+/// `PersonalAccessTokenFactory`, the only one with `PersonalAccessGrant` enabled. The token
+/// endpoint ([`respond_to_access_token_request`]) doesn't accept `personal_access`.
+pub(crate) async fn respond_to_personal_access_token_request(
+    request: &TokenRequest,
+) -> Result<TokenResponse, OAuthServerException> {
+    if request.param("grant_type").as_deref() != Some("personal_access") {
+        return Err(OAuthServerException::unsupported_grant_type());
+    }
+    personal_access_grant(request, &config::current()).await
 }
 
 /// `PersonalAccessGrant::respondToAccessTokenRequest()`.

@@ -229,12 +229,17 @@ fn parse_key<K: serde::de::DeserializeOwned>(id: &str) -> Option<K> {
 /// as a request guard. It authenticates the bearer token of the `Authorization` header, or the
 /// `laravel_token` cookie of [`CreateFreshApiToken`].
 pub struct TokenGuard<U> {
+    /// The user provider's name: `HasApiTokens::provider_name()`.
+    provider: &'static str,
     marker: PhantomData<fn() -> U>,
 }
 
 impl<U> TokenGuard<U> {
-    pub(crate) fn new() -> Self {
-        Self { marker: PhantomData }
+    pub(crate) fn new(provider: &'static str) -> Self {
+        Self {
+            provider,
+            marker: PhantomData,
+        }
     }
 }
 
@@ -243,6 +248,7 @@ impl<U> fmt::Debug for TokenGuard<U> {
         formatter
             .debug_tuple("TokenGuard")
             .field(&std::any::type_name::<U>())
+            .field(&self.provider)
             .finish()
     }
 }
@@ -272,6 +278,14 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
             let Some(client) = crate::server::find_active_client(client_id).await? else {
                 return Ok(None);
             };
+            // A client of another user provider issues tokens for that provider's users.
+            if client
+                .provider
+                .as_deref()
+                .is_some_and(|provider| !provider.is_empty() && provider != self.provider)
+            {
+                return Ok(None);
+            }
             let user_id = oauth_user_id.clone().unwrap_or_default();
             if user_id.is_empty() || (user_id == client.id && client.has_grant_type("client_credentials")) {
                 return Ok(None);

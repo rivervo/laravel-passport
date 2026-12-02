@@ -82,29 +82,33 @@ fn query_params(request: &Request) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// The parts of a loopback redirect URI (`http://127.0.0.1` or `http://[::1]`) without its port,
+/// as `parse_url()` gives them: the host and everything after the authority. `None` when the URI
+/// isn't a loopback URI, such as `http://127.0.0.1:80@example.com/`, whose host is `example.com`.
+fn loopback_without_port(uri: &str) -> Option<(&str, &str)> {
+    let rest = uri.strip_prefix("http://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let (host, port) = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        (&authority[..=close], &authority[close + 1..])
+    } else {
+        authority
+            .find(':')
+            .map_or((authority, ""), |colon| authority.split_at(colon))
+    };
+    let port_is_valid = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
+    ((host == "127.0.0.1" || host == "[::1]") && port_is_valid).then_some((host, tail))
+}
+
 /// `RedirectUriValidator::validateRedirectUri()`: exact match, or ignoring the port for
 /// `http://127.0.0.1` and `http://[::1]`.
 pub(crate) fn validate_redirect_uri(redirect_uri: &str, allowed: &[String]) -> bool {
-    fn without_port(uri: &str) -> String {
-        let Some((scheme, rest)) = uri.split_once("://") else {
-            return uri.to_owned();
-        };
-        let (authority, path) = rest
-            .split_once('/')
-            .map_or((rest, ""), |(authority, path)| (authority, path));
-        let host = if authority.starts_with('[') {
-            authority
-                .split_once(']')
-                .map_or(authority.to_owned(), |(host, _)| format!("{host}]"))
-        } else {
-            authority.split(':').next().unwrap_or_default().to_owned()
-        };
-        format!("{scheme}://{host}/{path}")
-    }
-    let is_loopback = redirect_uri.starts_with("http://127.0.0.1") || redirect_uri.starts_with("http://[::1]");
-    if is_loopback {
-        let target = without_port(redirect_uri);
-        return allowed.iter().any(|uri| without_port(uri) == target);
+    if let Some(target) = loopback_without_port(redirect_uri) {
+        return allowed.iter().any(|uri| loopback_without_port(uri) == Some(target));
     }
     allowed.iter().any(|uri| uri == redirect_uri)
 }
@@ -492,4 +496,57 @@ pub async fn deny(session: Session, request: Request) -> laravel::Result<Respons
         complete_authorization_request(&authorization_request, false).await,
         implicit,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_redirect_uri;
+
+    #[test]
+    fn loopback_redirect_uris_ignore_only_the_port() {
+        let allowed = [
+            "http://127.0.0.1/callback".to_owned(),
+            "http://[::1]/callback".to_owned(),
+        ];
+        assert!(validate_redirect_uri("http://127.0.0.1:8123/callback", &allowed));
+        assert!(validate_redirect_uri("http://127.0.0.1/callback", &allowed));
+        assert!(validate_redirect_uri("http://[::1]:9000/callback", &allowed));
+        assert!(!validate_redirect_uri("http://127.0.0.1:8123/other", &allowed));
+    }
+
+    #[test]
+    fn loopback_redirect_uris_with_user_info_point_elsewhere() {
+        let allowed = [
+            "http://127.0.0.1/callback".to_owned(),
+            "http://[::1]/callback".to_owned(),
+        ];
+        assert!(!validate_redirect_uri(
+            "http://127.0.0.1:80@attacker.test/callback",
+            &allowed
+        ));
+        assert!(!validate_redirect_uri(
+            "http://127.0.0.1:@attacker.test/callback",
+            &allowed
+        ));
+        assert!(!validate_redirect_uri(
+            "http://[::1]:80@attacker.test/callback",
+            &allowed
+        ));
+        assert!(!validate_redirect_uri(
+            "http://127.0.0.1.attacker.test/callback",
+            &allowed
+        ));
+        assert!(!validate_redirect_uri(
+            "http://127.0.0.1:8080/callback/../x",
+            &["http://127.0.0.1/callback".to_owned()]
+        ));
+    }
+
+    #[test]
+    fn other_redirect_uris_match_exactly() {
+        let allowed = ["https://third.party/callback".to_owned()];
+        assert!(validate_redirect_uri("https://third.party/callback", &allowed));
+        assert!(!validate_redirect_uri("https://third.party:443/callback", &allowed));
+        assert!(!validate_redirect_uri("https://third.party/callback?x=1", &allowed));
+    }
 }

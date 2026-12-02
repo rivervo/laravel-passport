@@ -4,6 +4,16 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.1.1 — 2026-12-02
+
+### Security
+
+- The token endpoint (`POST /oauth/token`) no longer accepts the `personal_access` grant. Personal access tokens are issued only through `HasApiTokens::create_token()`, as PHP issues them through a separate authorization server. Upgrade immediately: in 0.1.0 the endpoint issued personal access tokens without authenticating the caller.
+- Loopback redirect URIs (`http://127.0.0.1` and `http://[::1]`) now ignore only the port, as league/oauth2-server compares them. 0.1.0 also accepted URIs whose host was somewhere else, which let an authorization code or token be sent to another host.
+- An authorization code, a refresh token (with `revoke_refresh_token_after_use`) and a device code are now marked used before the new tokens are issued, and only one of several concurrent requests with the same code or token succeeds.
+- The `passport` guard rejects tokens issued by a client of another user provider, as PHP's `TokenGuard` does.
+- Device user codes are drawn uniformly from the 20 letters, as `random_int()` draws them.
+
 ## 0.1.0 — 2026-12-02
 
 First release.

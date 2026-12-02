@@ -610,3 +610,120 @@ async fn acting_as_users_and_clients(app: Application) -> laravel::Result<()> {
     app.get("/api/orders").await.assert_forbidden();
     Ok(())
 }
+
+#[laravel::test(app = app)]
+async fn the_token_endpoint_does_not_issue_personal_access_tokens(app: Application) -> laravel::Result<()> {
+    let user = user().await;
+    ClientRepository
+        .create_personal_access_grant_client("Personal", Some("users"))
+        .await?;
+    let id = user.id.to_string();
+    app.post("/oauth/token")
+        .form([
+            ("grant_type", "personal_access"),
+            ("provider", "users"),
+            ("user_id", id.as_str()),
+            ("scope", "*"),
+            ("name", "Stolen"),
+        ])
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "unsupported_grant_type");
+    assert!(Token::query().get().await?.is_empty());
+
+    // `createToken()` still issues them.
+    let result = user.create_token("CLI", &["check-status"]).await?;
+    app.get("/api/status")
+        .header("authorization", format!("Bearer {}", result.access_token))
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn loopback_redirect_uris_with_user_info_are_rejected(app: Application) -> laravel::Result<()> {
+    let user = user().await;
+    let client = ClientRepository
+        .create_authorization_code_grant_client("CLI", &["http://127.0.0.1/callback".to_owned()], false, None, false)
+        .await?;
+    let login = app.get(format!("/login/{}", user.id)).await;
+    let authorize = |redirect_uri: &'static str| {
+        format!(
+            "/oauth/authorize?{}",
+            query(&[
+                ("client_id", client.client.id.as_str()),
+                ("redirect_uri", redirect_uri),
+                ("response_type", "code"),
+                ("code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"),
+                ("code_challenge_method", "S256"),
+            ])
+        )
+    };
+    app.get(authorize("http://127.0.0.1:80@attacker.test/callback"))
+        .with_cookies_from(&login)
+        .await
+        .assert_status(401)
+        .assert_json_path("error", "invalid_client");
+    app.get(authorize("http://127.0.0.1:43123/callback"))
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn tokens_of_another_providers_client_do_not_authenticate(app: Application) -> laravel::Result<()> {
+    user().await;
+    let client = ClientRepository
+        .create_password_grant_client("Admin app", Some("admins"), true)
+        .await?;
+    let response = app
+        .post("/oauth/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", client.client.id.as_str()),
+            ("client_secret", client.plain_secret.as_deref().unwrap()),
+            ("username", "taylor@laravel.com"),
+            ("password", "secret"),
+        ])
+        .await;
+    response.assert_ok();
+    app.get("/api/me")
+        .header("authorization", format!("Bearer {}", token_of(&response)))
+        .await
+        .assert_unauthorized();
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_refresh_token_rotates_once_under_concurrent_requests(app: Application) -> laravel::Result<()> {
+    user().await;
+    let client = ClientRepository
+        .create_password_grant_client("App", Some("users"), true)
+        .await?;
+    let id = client.client.id.as_str();
+    let secret = client.plain_secret.as_deref().unwrap();
+    let response = app
+        .post("/oauth/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", id),
+            ("client_secret", secret),
+            ("username", "taylor@laravel.com"),
+            ("password", "secret"),
+        ])
+        .await;
+    let refresh = response.json()["refresh_token"].as_str().unwrap().to_owned();
+    let request = || {
+        app.post("/oauth/token").form([
+            ("grant_type", "refresh_token"),
+            ("client_id", id),
+            ("client_secret", secret),
+            ("refresh_token", refresh.as_str()),
+        ])
+    };
+    let responses = futures_util::future::join_all((0..4).map(|_| async { request().await })).await;
+    let succeeded = responses.iter().filter(|response| response.status() == 200).count();
+    assert_eq!(succeeded, 1);
+    Ok(())
+}

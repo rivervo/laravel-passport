@@ -51,7 +51,7 @@ impl PassportServiceProvider {
         U::Key: serde::de::DeserializeOwned,
     {
         self.register_user = Some(|app, config| {
-            app.singleton(async |_| Ok(TokenGuard::<U>::new()));
+            app.singleton(async |_| Ok(TokenGuard::<U>::new(U::provider_name())));
             crate::server::set_validate_user(Arc::new(|username, password, _client| {
                 Box::pin(async move {
                     let user = __query::<U>()

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::guard::current_access_token;
 use crate::models::{Client, Token};
-use crate::server::{TokenRequest, respond_to_access_token_request};
+use crate::server::{TokenRequest, respond_to_personal_access_token_request};
 
 /// A new personal access token: `PersonalAccessTokenResult`, with the camel case keys PHP
 /// serializes.
@@ -100,7 +100,7 @@ pub trait HasApiTokens: Authenticatable + Model {
         params.insert("scope".to_owned(), Value::String(scopes.join(" ")));
         params.insert("name".to_owned(), Value::String(name.to_owned()));
         async move {
-            let response = respond_to_access_token_request(&TokenRequest {
+            let response = respond_to_personal_access_token_request(&TokenRequest {
                 params,
                 authorization: None,
             })

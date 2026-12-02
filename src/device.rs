@@ -39,12 +39,16 @@ pub struct DeviceCodeResponse {
 /// `generateUserCode()`: 8 characters from `BCDFGHJKLMNPQRSTVWXZ`.
 fn generate_user_code() -> String {
     const CHARACTERS: &[u8] = b"BCDFGHJKLMNPQRSTVWXZ";
-    let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).expect("random bytes");
-    bytes
-        .iter()
-        .map(|byte| CHARACTERS[usize::from(*byte) % CHARACTERS.len()] as char)
-        .collect()
+    // `random_int(0, 19)`: bytes of 240 and up are skipped so every character is equally likely.
+    let mut code = String::with_capacity(8);
+    while code.len() < 8 {
+        let mut byte = [0u8; 1];
+        getrandom::fill(&mut byte).expect("random bytes");
+        if usize::from(byte[0]) < 240 {
+            code.push(CHARACTERS[usize::from(byte[0]) % CHARACTERS.len()] as char);
+        }
+    }
+    code
 }
 
 fn server_error(error: &laravel::Error) -> OAuthServerException {
@@ -162,13 +166,22 @@ pub(crate) async fn device_code_grant(
     }
 
     let scopes = finalize_scopes(code.scope_list(), grant, &client);
+    // `revokeDeviceCode()`, done before issuing and only when the code wasn't revoked yet, so two
+    // concurrent polls can't both get tokens for the same code.
+    let claimed = DeviceCode::query()
+        .filter(DeviceCode::id.eq(code.id.clone()))
+        .filter(DeviceCode::revoked.eq(false))
+        .update()
+        .revoked(true)
+        .await
+        .map_err(|error| server_error(&error))?;
+    if claimed == 0 {
+        return Err(OAuthServerException::invalid_grant(""));
+    }
     let token = issue_access_token(config.tokens_expire_in, &client, Some(user_id.to_string()), scopes)
         .await
         .map_err(|error| server_error(&error))?;
     let refresh = crate::server::issue_refresh_token(&token, &client, config)
-        .await
-        .map_err(|error| server_error(&error))?;
-    laravel::model::update!(code { revoked: true })
         .await
         .map_err(|error| server_error(&error))?;
     bearer_response(&token, refresh).map_err(|error| server_error(&error))
