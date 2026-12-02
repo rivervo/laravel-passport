@@ -21,6 +21,7 @@ pub mod keys;
 mod middleware;
 mod models;
 mod provider;
+mod query_input;
 mod scope;
 pub mod server;
 mod support;

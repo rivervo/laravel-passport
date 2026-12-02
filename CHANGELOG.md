@@ -4,6 +4,10 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.1.2 — 2026-12-02
+
+- Fixed: approving or denying an authorization request (`POST`/`DELETE /oauth/authorize`) or a device (`POST`/`DELETE /oauth/device/authorize`) read `auth_token` from the body only. It now also reads it from the query string, as PHP's `$request->get('auth_token')` does.
+
 ## 0.1.1 — 2026-12-02
 
 ### Security

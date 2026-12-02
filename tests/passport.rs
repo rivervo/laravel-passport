@@ -425,6 +425,57 @@ async fn authorization_errors_and_denial(app: Application) -> laravel::Result<()
     Ok(())
 }
 
+/// PHP reads `auth_token` with `$request->get()`, so it may come in the query string too.
+#[laravel::test(app = app)]
+async fn the_auth_token_may_come_in_the_query_string(app: Application) -> laravel::Result<()> {
+    let user = user().await;
+    let client = ClientRepository
+        .create_authorization_code_grant_client("Confidential", &["https://app.test/cb".to_owned()], true, None, false)
+        .await?;
+    let id = client.client.id.as_str();
+    let login = app.get(format!("/login/{}", user.id)).await;
+
+    let consent = app
+        .get(format!(
+            "/oauth/authorize?{}",
+            query(&[("client_id", id), ("response_type", "code"), ("state", "abc")])
+        ))
+        .with_cookies_from(&login)
+        .await;
+    let auth_token = consent.text().split("token=").nth(1).unwrap().trim().to_owned();
+    let denied = app
+        .delete(format!(
+            "/oauth/authorize?{}",
+            query(&[("auth_token", auth_token.as_str())])
+        ))
+        .with_cookies_from(&consent)
+        .await;
+    let location = denied.header("location").unwrap().to_owned();
+    assert_eq!(location_param(&location, "error").as_deref(), Some("access_denied"));
+
+    let device = ClientRepository
+        .create_device_authorization_grant_client("TV", false, None)
+        .await?;
+    let codes = app
+        .post("/oauth/device/code")
+        .form([("client_id", device.client.id.as_str()), ("scope", "check-status")])
+        .await;
+    let user_code = codes.json()["user_code"].as_str().unwrap().to_owned();
+    let consent = app
+        .get(format!("/oauth/device/authorize?user_code={user_code}"))
+        .with_cookies_from(&login)
+        .await;
+    let auth_token = consent.text().split("token=").nth(1).unwrap().trim().to_owned();
+    app.post(format!(
+        "/oauth/device/authorize?{}",
+        query(&[("auth_token", auth_token.as_str())])
+    ))
+    .with_cookies_from(&consent)
+    .await
+    .assert_redirect_to("/oauth/device");
+    Ok(())
+}
+
 #[laravel::test(app = app)]
 async fn implicit_grant(app: Application) -> laravel::Result<()> {
     let user = user().await;

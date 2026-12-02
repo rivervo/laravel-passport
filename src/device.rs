@@ -308,15 +308,14 @@ pub async fn authorize<U: Authenticatable>(
     Ok(laravel::view::view(view, data).into_response())
 }
 
-#[laravel::input]
-struct AuthTokenInput {
-    auth_token: Option<String>,
-}
-
 /// `RetrievesDeviceCodeFromSession::getDeviceCodeFromSession()`.
 fn device_code_from_session(session: &Session, request: &Request) -> laravel::Result<SessionDeviceCode> {
-    let input: AuthTokenInput = request.parse()?;
-    let token = input.auth_token.filter(|token| !token.is_empty());
+    // `$request->get('auth_token')`: the body's field, or else the query string's.
+    let token = crate::query_input::input(request)?
+        .get("auth_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned);
     if token.is_none() || session.pull::<String>("authToken") != token {
         session.forget("authToken");
         session.forget("deviceCode");
