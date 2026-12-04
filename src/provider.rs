@@ -12,6 +12,8 @@ use crate::config::PassportConfig;
 use crate::guard::TokenGuard;
 use crate::has_api_tokens::HasApiTokens;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 type Register = fn(&mut Registrar, &PassportConfig);
 type Setting = Arc<dyn Fn(&mut PassportConfig) + Send + Sync>;
 
@@ -196,7 +198,7 @@ impl ServiceProvider for PassportServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.instance(crate::testing::ActingAs::default());
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
         if let Some(skips) = &self.skips_authorization {
             crate::authorize::set_skips_authorization(skips.clone());

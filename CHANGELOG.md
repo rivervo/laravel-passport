@@ -4,6 +4,13 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-04
+
+### Changed
+
+- Requires laravel-rust 0.2 (`laravel::db::migrations!` is now declared at module level). Applications on laravel-rust 0.1 keep using 0.1.x.
+- Dependencies: base64 0.23 (#1).
+
 ## 0.1.2 — 2026-12-02
 
 - Fixed: approving or denying an authorization request (`POST`/`DELETE /oauth/authorize`) or a device (`POST`/`DELETE /oauth/device/authorize`) read `auth_token` from the body only. It now also reads it from the query string, as PHP's `$request->get('auth_token')` does.

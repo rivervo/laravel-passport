@@ -16,6 +16,8 @@ use laravel_passport::{
 };
 use serde_json::{Value, json};
 
+laravel::db::migrations!(fn test_migrations = "tests/database/migrations");
+
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -103,7 +105,7 @@ fn app() -> Application {
                     });
             });
         })
-        .with_migrations(laravel::db::migrations!("tests/database/migrations"))
+        .with_migrations(test_migrations())
         .refresh_database()
         .create()
 }
