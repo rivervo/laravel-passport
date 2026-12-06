@@ -86,7 +86,7 @@ pub async fn respond_to_device_authorization_request(
     create!(DeviceCode {
         id: id.clone(),
         user_id: None,
-        client_id: client.id.clone(),
+        client_id: client.id,
         user_code: user_code.clone(),
         scopes: to_json_list(&scopes),
         revoked: false,
@@ -282,7 +282,7 @@ pub async fn authorize<U: Authenticatable>(
     let mut scopes = code.scope_list();
     scopes.dedup();
     let scopes = config::current().scopes_for(&scopes);
-    let client = crate::server::find_active_client(&code.client_id).await?;
+    let client = crate::server::active_client(code.client_id).await?;
     let auth_token = laravel::str::random(40);
     session.put("authToken", &auth_token);
     session.put(

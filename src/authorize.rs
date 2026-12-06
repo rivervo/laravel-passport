@@ -176,7 +176,7 @@ pub async fn validate_authorization_request(request: &Request) -> Result<Authori
 
     let mut authorization_request = AuthorizationRequest {
         grant_type_id: grant.to_owned(),
-        client_id: client.id.clone(),
+        client_id: client.id.to_string(),
         redirect_uri,
         client_redirect_uri,
         state,
@@ -277,7 +277,7 @@ pub async fn complete_authorization_request(
         create!(AuthCode {
             id: code_id.clone(),
             user_id: user_id.parse::<i64>().unwrap_or_default(),
-            client_id: client.id.clone(),
+            client_id: client.id,
             scopes: Some(to_json_list(&request.scopes)),
             revoked: false,
             expires_at: Some(expires_at),
@@ -341,7 +341,7 @@ fn prompt_error(request: &AuthorizationRequest, login: bool) -> OAuthServerExcep
 /// `AuthorizationController::hasGrantedScopes()`.
 async fn has_granted_scopes(user_id: &str, client: &Client, scopes: &[crate::Scope]) -> laravel::Result<bool> {
     let tokens = Token::query()
-        .filter(Token::client_id.eq(client.id.clone()))
+        .filter(Token::client_id.eq(client.id))
         .filter(Token::user_id.eq(user_id.parse::<i64>().ok()))
         .filter(Token::revoked.eq(false))
         .filter(Token::expires_at.gt(Some(laravel::now().timestamp())))

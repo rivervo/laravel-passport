@@ -2,6 +2,7 @@
 //! same tables and columns.
 
 use laravel::model::model;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use crate::scope::scope_exists_in;
@@ -22,7 +23,7 @@ pub(crate) fn to_json_list(values: &[String]) -> String {
 #[model(table = "oauth_clients")]
 pub struct Client {
     /// The client's id, a UUID.
-    pub id: String,
+    pub id: Uuid,
     /// The owner's morph name, for clients a user created.
     pub owner_type: Option<String>,
     /// The owner's key.
@@ -93,7 +94,7 @@ pub struct Token {
     /// The user's key, `None` for client credentials tokens.
     pub user_id: Option<i64>,
     /// The client's id.
-    pub client_id: String,
+    pub client_id: Uuid,
     /// The name of a personal access token.
     pub name: Option<String>,
     /// The scopes, as a JSON array.
@@ -147,10 +148,7 @@ impl Token {
     ///
     /// Fails when the query fails.
     pub async fn client(&self) -> laravel::Result<Option<Client>> {
-        Client::query()
-            .filter(Client::id.eq(self.client_id.clone()))
-            .first()
-            .await
+        Client::query().filter(Client::id.eq(self.client_id)).first().await
     }
 
     /// The token's refresh token: `refreshToken`.
@@ -174,7 +172,7 @@ pub struct AuthCode {
     /// The user's key.
     pub user_id: i64,
     /// The client's id.
-    pub client_id: String,
+    pub client_id: Uuid,
     /// The scopes, as a JSON array.
     pub scopes: Option<String>,
     /// Whether the code is revoked (used).
@@ -216,7 +214,7 @@ pub struct DeviceCode {
     /// The user who approved or denied it.
     pub user_id: Option<i64>,
     /// The client's id.
-    pub client_id: String,
+    pub client_id: Uuid,
     /// The code the user enters.
     pub user_code: String,
     /// The scopes, as a JSON array.

@@ -4,6 +4,18 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+### Fixed
+
+- PostgreSQL: `oauth_clients.id` and the `client_id` columns of `oauth_access_tokens`, `oauth_auth_codes` and `oauth_device_codes` are `uuid` columns, but the models bound their values as text, which PostgreSQL refuses (`column "id" is of type uuid but expression is of type text`). Creating a client, and every grant, failed there. `Client::id`, `Token::client_id`, `AuthCode::client_id` and `DeviceCode::client_id` are now `laravel::str::Uuid`, which binds as a native UUID on PostgreSQL and as text elsewhere.
+
+### Added
+
+- `PassportServiceProvider::ignore_migrations()`, for applications whose `oauth_*` tables come from their own migrations or schema.
+
+### Changed
+
+- **Breaking:** the four fields above changed from `String` to `Uuid`. Call `.to_string()` where a string is needed. `AuthorizationRequest::client_id`, the events' `client_id` and the JWT claims stay strings.
+
 ## 0.2.0 — 2026-12-04
 
 ### Changed

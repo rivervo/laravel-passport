@@ -65,6 +65,7 @@ laravel passport:client --personal
 | `Passport::authorizationView()`, `deviceAuthorizationView()`, `deviceUserCodeView()` | `authorization_view(..)`, `device_authorization_view(..)`, `device_user_code_view(..)` |
 | `Passport::loadKeysFrom()` | `load_keys_from(..)` |
 | `Client::skipsAuthorization()` | `skips_authorization(|client, user_id, scopes| ...)` |
+| (PHP publishes the migrations to the application) | `ignore_migrations()`, when the application creates the `oauth_*` tables itself |
 
 Tokens live one year by default, authorization and device codes ten minutes, as in PHP.
 

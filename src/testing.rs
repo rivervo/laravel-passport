@@ -62,7 +62,7 @@ impl Passport {
             user: Some(Arc::new(user.clone())),
             token: AccessToken::Bearer {
                 oauth_access_token_id: None,
-                oauth_client_id: client.map(|client| client.id.clone()),
+                oauth_client_id: client.map(|client| client.id.to_string()),
                 oauth_user_id: Some(key_string(user)),
                 oauth_scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
             },
@@ -82,7 +82,7 @@ impl Passport {
             user: None,
             token: AccessToken::Bearer {
                 oauth_access_token_id: None,
-                oauth_client_id: Some(client.id.clone()),
+                oauth_client_id: Some(client.id.to_string()),
                 oauth_user_id: None,
                 oauth_scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
             },

@@ -79,6 +79,12 @@ pub struct PassportConfig {
     #[section(default = true)]
     pub registers_routes: bool,
 
+    /// Register Passport's migrations. Turn it off with
+    /// [`ignore_migrations`](crate::PassportServiceProvider::ignore_migrations) when the `oauth_*`
+    /// tables already exist under other migrations, such as an application's own copies.
+    #[section(default = true)]
+    pub registers_migrations: bool,
+
     /// A token with a scope like `admin` also has `admin:read`: `Passport::$withInheritedScopes`.
     #[section(default = false)]
     pub with_inherited_scopes: bool,

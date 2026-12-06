@@ -8,6 +8,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use laravel::auth::{Authenticatable, AuthenticateVia, RequestGuard};
 use laravel::http::{Middleware, Next, Request, Response};
 use laravel::model::{__query, Model};
+use laravel::str::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -287,7 +288,8 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
                 return Ok(None);
             }
             let user_id = oauth_user_id.clone().unwrap_or_default();
-            if user_id.is_empty() || (user_id == client.id && client.has_grant_type("client_credentials")) {
+            let is_client = Uuid::parse_str(&user_id).is_ok_and(|id| id == client.id);
+            if user_id.is_empty() || (is_client && client.has_grant_type("client_credentials")) {
                 return Ok(None);
             }
             let Some(key) = parse_key::<U::Key>(&user_id) else {
