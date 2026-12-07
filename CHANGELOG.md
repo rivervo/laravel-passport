@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-07
+
 ### Fixed
 
 - PostgreSQL: `oauth_clients.id` and the `client_id` columns of `oauth_access_tokens`, `oauth_auth_codes` and `oauth_device_codes` are `uuid` columns, but the models bound their values as text, which PostgreSQL refuses (`column "id" is of type uuid but expression is of type text`). Creating a client, and every grant, failed there. `Client::id`, `Token::client_id`, `AuthCode::client_id` and `DeviceCode::client_id` are now `laravel::str::Uuid`, which binds as a native UUID on PostgreSQL and as text elsewhere.
