@@ -51,12 +51,18 @@ async fn me(user: Authenticated<User>) -> String {
     format!("{} {:?} {}", user.email, token, user.token_can("place-orders"))
 }
 
+/// SQLite in memory, or the database in `PASSPORT_TEST_DATABASE_URL`, such as a PostgreSQL one
+/// (run with `--features postgres -- --test-threads=1`).
+fn database_url() -> String {
+    std::env::var("PASSPORT_TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned())
+}
+
 fn app() -> Application {
     let (private, public) = keys().clone();
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", database_url())
         .with_envs([
-            ("DATABASE_URL", "sqlite::memory:"),
             ("APP_URL", "http://localhost"),
             ("APP_KEY", "base64:2fl+Ktvkfl+Fuz4Qp/A75G2RTiWVA/ZoKZvp6fiiM10="),
         ])
@@ -110,6 +116,26 @@ fn app() -> Application {
         .create()
 }
 
+/// An application that creates the `oauth_*` tables itself.
+fn app_with_own_tables() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", database_url())
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider::new().ignore_migrations());
+        })
+        .with_migrations(test_migrations())
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test(app = app_with_own_tables)]
+async fn migrations_can_be_left_to_the_application(_app: Application) -> laravel::Result<()> {
+    assert_eq!(laravel::db::table("users").count().await?, 0);
+    assert!(laravel::db::table("oauth_clients").count().await.is_err());
+    Ok(())
+}
+
 async fn user() -> User {
     create!(User {
         name: "Taylor",
@@ -136,7 +162,7 @@ async fn client_credentials_grant(app: Application) -> laravel::Result<()> {
         .post("/oauth/token")
         .form([
             ("grant_type", "client_credentials"),
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("client_secret", client.plain_secret.as_deref().unwrap()),
             ("scope", "check-status"),
         ])
@@ -146,13 +172,13 @@ async fn client_credentials_grant(app: Application) -> laravel::Result<()> {
     assert_eq!(body["token_type"], "Bearer");
     assert!(body.get("refresh_token").is_none());
     let claims = laravel_passport::jwt::decode(&token_of(&response)).unwrap();
-    assert_eq!(claims.sub, client.client.id);
+    assert_eq!(claims.sub, client.client.id.to_string());
     assert_eq!(claims.scopes, ["check-status"]);
 
     app.post("/oauth/token")
         .form([
             ("grant_type", "client_credentials"),
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("client_secret", "wrong"),
         ])
         .await
@@ -172,7 +198,8 @@ async fn password_grant_refresh_and_the_guard(app: Application) -> laravel::Resu
     let client = ClientRepository
         .create_password_grant_client("App", Some("users"), true)
         .await?;
-    let id = client.client.id.as_str();
+    let id = client.client.id.to_string();
+    let id = id.as_str();
     let secret = client.plain_secret.as_deref().unwrap();
     let response = app
         .post("/oauth/token")
@@ -303,7 +330,7 @@ async fn authorization_code_grant_with_pkce(app: Application) -> laravel::Result
     let url = format!(
         "/oauth/authorize?{}",
         query(&[
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("redirect_uri", "https://third.party/callback"),
             ("response_type", "code"),
             ("scope", "place-orders"),
@@ -334,7 +361,7 @@ async fn authorization_code_grant_with_pkce(app: Application) -> laravel::Result
         .post("/oauth/token")
         .form([
             ("grant_type", "authorization_code"),
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("redirect_uri", "https://third.party/callback"),
             ("code_verifier", verifier),
             ("code", code.as_str()),
@@ -350,7 +377,7 @@ async fn authorization_code_grant_with_pkce(app: Application) -> laravel::Result
     app.post("/oauth/token")
         .form([
             ("grant_type", "authorization_code"),
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("redirect_uri", "https://third.party/callback"),
             ("code_verifier", verifier),
             ("code", code.as_str()),
@@ -371,7 +398,8 @@ async fn authorization_errors_and_denial(app: Application) -> laravel::Result<()
     let client = ClientRepository
         .create_authorization_code_grant_client("Confidential", &["https://app.test/cb".to_owned()], true, None, false)
         .await?;
-    let id = client.client.id.as_str();
+    let id = client.client.id.to_string();
+    let id = id.as_str();
     let login = app.get(format!("/login/{}", user.id)).await;
 
     let bad_scope = app
@@ -434,7 +462,8 @@ async fn the_auth_token_may_come_in_the_query_string(app: Application) -> larave
     let client = ClientRepository
         .create_authorization_code_grant_client("Confidential", &["https://app.test/cb".to_owned()], true, None, false)
         .await?;
-    let id = client.client.id.as_str();
+    let id = client.client.id.to_string();
+    let id = id.as_str();
     let login = app.get(format!("/login/{}", user.id)).await;
 
     let consent = app
@@ -460,7 +489,10 @@ async fn the_auth_token_may_come_in_the_query_string(app: Application) -> larave
         .await?;
     let codes = app
         .post("/oauth/device/code")
-        .form([("client_id", device.client.id.as_str()), ("scope", "check-status")])
+        .form([
+            ("client_id", device.client.id.to_string().as_str()),
+            ("scope", "check-status"),
+        ])
         .await;
     let user_code = codes.json()["user_code"].as_str().unwrap().to_owned();
     let consent = app
@@ -489,7 +521,7 @@ async fn implicit_grant(app: Application) -> laravel::Result<()> {
         .get(format!(
             "/oauth/authorize?{}",
             query(&[
-                ("client_id", client.client.id.as_str()),
+                ("client_id", client.client.id.to_string().as_str()),
                 ("response_type", "token"),
                 ("state", "st")
             ])
@@ -514,7 +546,8 @@ async fn device_authorization_grant(app: Application) -> laravel::Result<()> {
     let client = ClientRepository
         .create_device_authorization_grant_client("TV", false, None)
         .await?;
-    let id = client.client.id.as_str();
+    let id = client.client.id.to_string();
+    let id = id.as_str();
     let codes = app
         .post("/oauth/device/code")
         .form([("client_id", id), ("scope", "check-status")])
@@ -704,7 +737,7 @@ async fn loopback_redirect_uris_with_user_info_are_rejected(app: Application) ->
         format!(
             "/oauth/authorize?{}",
             query(&[
-                ("client_id", client.client.id.as_str()),
+                ("client_id", client.client.id.to_string().as_str()),
                 ("redirect_uri", redirect_uri),
                 ("response_type", "code"),
                 ("code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"),
@@ -734,7 +767,7 @@ async fn tokens_of_another_providers_client_do_not_authenticate(app: Application
         .post("/oauth/token")
         .form([
             ("grant_type", "password"),
-            ("client_id", client.client.id.as_str()),
+            ("client_id", client.client.id.to_string().as_str()),
             ("client_secret", client.plain_secret.as_deref().unwrap()),
             ("username", "taylor@laravel.com"),
             ("password", "secret"),
@@ -754,7 +787,8 @@ async fn a_refresh_token_rotates_once_under_concurrent_requests(app: Application
     let client = ClientRepository
         .create_password_grant_client("App", Some("users"), true)
         .await?;
-    let id = client.client.id.as_str();
+    let id = client.client.id.to_string();
+    let id = id.as_str();
     let secret = client.plain_secret.as_deref().unwrap();
     let response = app
         .post("/oauth/token")

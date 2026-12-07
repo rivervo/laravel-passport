@@ -148,6 +148,13 @@ impl PassportServiceProvider {
         self.setting(|config| config.registers_routes = false)
     }
 
+    /// Don't register Passport's migrations, for an application whose `oauth_*` tables come from
+    /// its own migrations or schema, as PHP applications publish and own them.
+    #[must_use]
+    pub fn ignore_migrations(self) -> Self {
+        self.setting(|config| config.registers_migrations = false)
+    }
+
     /// `Passport::authorizationView()`.
     #[must_use]
     pub fn authorization_view(self, view: &str) -> Self {
@@ -198,12 +205,14 @@ impl ServiceProvider for PassportServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.instance(crate::testing::ActingAs::default());
-        app.migrations().add(migrations());
+        let config = app.config().section::<PassportConfig>().clone();
+        if config.registers_migrations {
+            app.migrations().add(migrations());
+        }
         app.discover(env!("CARGO_CRATE_NAME"));
         if let Some(skips) = &self.skips_authorization {
             crate::authorize::set_skips_authorization(skips.clone());
         }
-        let config = app.config().section::<PassportConfig>().clone();
         if let Some(register) = self.register_user {
             register(app, &config);
         }

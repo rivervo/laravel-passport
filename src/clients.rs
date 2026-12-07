@@ -1,6 +1,7 @@
 //! `ClientRepository`: creating, updating and deleting clients.
 
 use laravel::model::{Model, create, update};
+use laravel::str::Uuid;
 use serde::Serialize;
 
 use crate::models::{Client, Token, to_json_list};
@@ -47,10 +48,10 @@ impl ClientRepository {
     ///
     /// Fails when the query fails.
     pub async fn find(&self, id: &str) -> laravel::Result<Option<Client>> {
-        if uuid::Uuid::parse_str(id).is_err() {
+        let Ok(id) = Uuid::parse_str(id) else {
             return Ok(None);
-        }
-        Client::query().filter(Client::id.eq(id.to_owned())).first().await
+        };
+        Client::query().filter(Client::id.eq(id)).first().await
     }
 
     /// The client with `id` unless revoked: `findActive()`.
@@ -109,7 +110,7 @@ impl ClientRepository {
         };
         let grant_types: Vec<String> = grant_types.iter().map(|grant| (*grant).to_owned()).collect();
         let client = create!(Client {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: Uuid::new_v4(),
             owner_type: owner.map(|owner| owner.owner_type.clone()),
             owner_id: owner.map(|owner| owner.owner_id),
             name: name.to_owned(),
@@ -248,11 +249,7 @@ impl ClientRepository {
     ///
     /// Fails when the query fails.
     pub async fn delete(&self, client: &mut Client) -> laravel::Result<()> {
-        for mut token in Token::query()
-            .filter(Token::client_id.eq(client.id.clone()))
-            .get()
-            .await?
-        {
+        for mut token in Token::query().filter(Token::client_id.eq(client.id)).get().await? {
             if let Some(mut refresh) = token.refresh_token().await? {
                 refresh.revoke().await?;
             }

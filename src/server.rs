@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use futures_util::future::BoxFuture;
 use laravel::model::create;
+use laravel::str::Uuid;
 use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -105,14 +106,24 @@ fn later(seconds: i64) -> Timestamp {
 
 /// `ClientModelRepository::findActive()`.
 pub(crate) async fn find_active_client(id: &str) -> laravel::Result<Option<Client>> {
-    if uuid::Uuid::parse_str(id).is_err() {
-        return Ok(None);
+    match Uuid::parse_str(id) {
+        Ok(id) => active_client(id).await,
+        Err(_) => Ok(None),
     }
+}
+
+/// The client with `id` unless revoked.
+pub(crate) async fn active_client(id: Uuid) -> laravel::Result<Option<Client>> {
     Ok(Client::query()
-        .filter(Client::id.eq(id.to_owned()))
+        .filter(Client::id.eq(id))
         .first()
         .await?
         .filter(|client| !client.revoked))
+}
+
+/// Whether `id`, a client id from a code or refresh token payload, is `client`'s.
+fn same_client(id: &str, client: &Client) -> bool {
+    Uuid::parse_str(id).is_ok_and(|id| id == client.id)
 }
 
 /// `getClientEntityOrFail()`.
@@ -186,7 +197,7 @@ pub(crate) async fn issue_access_token(
 ) -> laravel::Result<IssuedToken> {
     let token = IssuedToken {
         id: generate_unique_identifier(),
-        client_id: client.id.clone(),
+        client_id: client.id.to_string(),
         user_id,
         scopes,
         expires_at: later(ttl),
@@ -194,7 +205,7 @@ pub(crate) async fn issue_access_token(
     create!(Token {
         id: token.id.clone(),
         user_id: token.user_id.as_deref().and_then(|id| id.parse::<i64>().ok()),
-        client_id: token.client_id.clone(),
+        client_id: client.id,
         name: None,
         scopes: Some(to_json_list(&token.scopes)),
         revoked: false,
@@ -334,7 +345,7 @@ async fn auth_code_grant(
             "Authorization code has been revoked",
         ));
     }
-    if payload.client_id != client.id {
+    if !same_client(&payload.client_id, &client) {
         return Err(OAuthServerException::invalid_request(
             "code",
             Some("Authorization code was not issued to this client".to_owned()),
@@ -484,7 +495,7 @@ async fn refresh_token_grant(
     let old: RefreshPayload = serde_json::from_str(&decrypted).map_err(|_| {
         OAuthServerException::invalid_refresh_token(Some("Cannot decrypt the refresh token".to_owned()))
     })?;
-    if old.client_id != client.id {
+    if !same_client(&old.client_id, &client) {
         return Err(OAuthServerException::invalid_refresh_token(Some(
             "Token is not linked to client".to_owned(),
         )));
