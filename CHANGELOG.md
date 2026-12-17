@@ -2,9 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.0 — 2026-12-17
 
-- Requires laravel-rust 0.4, whose `RequestGuard::user` takes `&mut Request`. Applications on laravel-rust 0.3 keep using the previous release.
+### Changed
+
+- Requires laravel-rust 0.4 (`laravel-rust = "0.4"`, `laravel-rust-http = "0.4"`). Applications on laravel-rust 0.3 keep using 0.4.x. Thanks @MElkmeshi, #4.
+- `TokenGuard`'s `RequestGuard::user` takes `&mut Request`, as the trait does in laravel-rust 0.4. Code that calls it directly passes `&mut request`.
+- Remember me: the authorization (consent) routes and the `laravel_token` cookie rely on the user's web session. In laravel-rust 0.4 the session guard's remember cookie carries its expiry, and cookies issued before the upgrade no longer log anyone in, so a user who was kept signed in only by an old remember cookie is sent to the login page by `GET /oauth/authorize` once their session expires. Access and refresh tokens, and `laravel_token` cookies, are not affected. Stored client and token ids are UUIDs and random strings, not ULIDs, so laravel-rust 0.4's lowercase ULIDs need no data migration.
+- Dependency updates in the lockfile, including `indexmap` 2.15.0 (#3).
 
 ## 0.4.0 — 2026-12-09
 
