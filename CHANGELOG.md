@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+- Requires laravel-rust 0.4, whose `RequestGuard::user` takes `&mut Request`. Applications on laravel-rust 0.3 keep using the previous release.
+
 ## 0.4.0 — 2026-12-09
 
 ### Changed

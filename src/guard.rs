@@ -257,7 +257,7 @@ impl<U> fmt::Debug for TokenGuard<U> {
 impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
     type User = U;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<U>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<U>> {
         if let Ok(acting) = laravel::resolve::<crate::testing::ActingAs>().await
             && let Some((user, token)) = acting.user::<U>()
         {
@@ -320,7 +320,6 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
 }
 
 /// `auth:api` with the `passport` guard: authenticates routes by Passport tokens.
-#[must_use]
 pub fn authenticate<U: Authenticatable + Model>() -> AuthenticateVia<TokenGuard<U>> {
     laravel::auth::Authenticate::via::<TokenGuard<U>>()
 }
