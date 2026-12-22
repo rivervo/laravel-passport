@@ -6,7 +6,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Changed
 
-- Supports laravel-rust 0.5 (`laravel-rust = ">=0.4, <1"`, `laravel-rust-http = ">=0.4, <1"`). The crate uses none of the APIs 0.5 changed, so its code doesn't change and applications on 0.4 keep working. The lockfile moves to laravel-rust 0.5.0. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.5.0/docs/upgrade.md).
+- Requires laravel-rust 0.5 (`laravel-rust = "0.5"`, `laravel-rust-http = "0.5"`). The crate uses none of the APIs 0.5 changed, so its code doesn't change. Applications on laravel-rust 0.4 keep using 0.5.x. The lockfile moves to laravel-rust 0.5.0. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.5.0/docs/upgrade.md).
 
 ## 0.5.0 — 2026-12-17
 
