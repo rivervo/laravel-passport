@@ -143,7 +143,7 @@ pub(crate) async fn validate_authenticated_request(
         .filter(crate::Token::revoked.eq(false))
         .first()
         .await
-        .map_err(|error| crate::OAuthServerException::server_error(&error.to_string()))?
+        .map_err(crate::OAuthServerException::unexpected)?
         .is_none();
     if revoked {
         return Err(crate::OAuthServerException::access_denied(

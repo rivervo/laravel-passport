@@ -154,6 +154,22 @@ impl OAuthServerException {
         )
     }
 
+    /// A `server_error` for a failure the client can't act on, such as a failed query or an
+    /// unreadable key. The failure is reported and kept out of the response: PHP leaves these to
+    /// Laravel's exception handler, whose 500 doesn't describe them outside debug mode.
+    #[must_use]
+    pub(crate) fn unexpected(error: impl Into<laravel::Error>) -> Self {
+        laravel::report(error);
+        Self::new(
+            "The authorization server encountered an unexpected condition which prevented it from fulfilling the request.",
+            7,
+            "server_error",
+            500,
+            None,
+            None,
+        )
+    }
+
     /// `invalidRefreshToken()`.
     #[must_use]
     pub fn invalid_refresh_token(hint: Option<String>) -> Self {

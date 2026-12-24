@@ -83,9 +83,8 @@ pub fn encode(
 ///
 /// Fails with an `access_denied` error as league/oauth2-server does.
 pub fn decode(jwt: &str) -> Result<Claims, OAuthServerException> {
-    let key = crate::keys::public_key().map_err(|error| OAuthServerException::server_error(&error.to_string()))?;
-    let decoding = DecodingKey::from_rsa_pem(key.as_bytes())
-        .map_err(|error| OAuthServerException::server_error(&error.to_string()))?;
+    let key = crate::keys::public_key().map_err(OAuthServerException::unexpected)?;
+    let decoding = DecodingKey::from_rsa_pem(key.as_bytes()).map_err(OAuthServerException::unexpected)?;
     let mut validation = Validation::new(Algorithm::RS256);
     validation.validate_exp = false;
     validation.validate_aud = false;

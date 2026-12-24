@@ -134,7 +134,7 @@ pub(crate) async fn client_or_fail(
 ) -> Result<Client, OAuthServerException> {
     let client = find_active_client(client_id)
         .await
-        .map_err(|error| OAuthServerException::server_error(&error.to_string()))?
+        .map_err(OAuthServerException::unexpected)?
         .ok_or_else(|| OAuthServerException::invalid_client(authorization))?;
     if !client.has_grant_type(grant) {
         return Err(OAuthServerException::unauthorized_client(None));
@@ -265,10 +265,6 @@ pub(crate) fn bearer_response(token: &IssuedToken, refresh_token: Option<String>
     })
 }
 
-fn server_error(error: &laravel::Error) -> OAuthServerException {
-    OAuthServerException::server_error(&error.to_string())
-}
-
 /// Handles a token request: `AuthorizationServer::respondToAccessTokenRequest()`.
 ///
 /// # Errors
@@ -338,7 +334,7 @@ async fn auth_code_grant(
         .filter(AuthCode::revoked.eq(false))
         .first()
         .await
-        .map_err(|error| server_error(&error))?
+        .map_err(OAuthServerException::unexpected)?
         .is_none();
     if revoked {
         return Err(OAuthServerException::invalid_grant(
@@ -400,27 +396,27 @@ async fn auth_code_grant(
         }
     }
 
-    // `revokeAuthCode()`, done before issuing and only when the code wasn't revoked yet, so two
-    // concurrent requests can't both exchange the same code.
-    let claimed = AuthCode::query()
-        .filter(AuthCode::id.eq(payload.auth_code_id))
-        .filter(AuthCode::revoked.eq(false))
-        .update()
-        .revoked(true)
-        .await
-        .map_err(|error| server_error(&error))?;
-    if claimed == 0 {
-        return Err(OAuthServerException::invalid_grant(
-            "Authorization code has been revoked",
-        ));
-    }
-    let token = issue_access_token(config.tokens_expire_in, &client, Some(payload.user_id.clone()), scopes)
-        .await
-        .map_err(|error| server_error(&error))?;
-    let refresh = issue_refresh_token(&token, &client, config)
-        .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, refresh).map_err(|error| server_error(&error))
+    // `revokeAuthCode()`, only when the code wasn't revoked yet, so two concurrent requests can't
+    // both exchange the same code. It runs in one transaction with issuing the tokens: league
+    // revokes the code after issuing them, so a failure leaves the code usable, and statements in
+    // a transaction aren't run again after a lost connection.
+    let response = laravel::db::transaction(async |_| {
+        let claimed = AuthCode::query()
+            .filter(AuthCode::id.eq(payload.auth_code_id))
+            .filter(AuthCode::revoked.eq(false))
+            .update()
+            .revoked(true)
+            .await?;
+        if claimed == 0 {
+            return Ok(None);
+        }
+        let token = issue_access_token(config.tokens_expire_in, &client, Some(payload.user_id), scopes).await?;
+        let refresh = issue_refresh_token(&token, &client, config).await?;
+        bearer_response(&token, refresh).map(Some)
+    })
+    .await
+    .map_err(OAuthServerException::unexpected)?;
+    response.ok_or_else(|| OAuthServerException::invalid_grant("Authorization code has been revoked"))
 }
 
 /// `ClientCredentialsGrant::respondToAccessTokenRequest()`.
@@ -436,8 +432,8 @@ async fn client_credentials_grant(
     let scopes = finalize_scopes(scopes, "client_credentials", &client);
     let token = issue_access_token(config.client_credentials_ttl(), &client, None, scopes)
         .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, None).map_err(|error| server_error(&error))
+        .map_err(OAuthServerException::unexpected)?;
+    bearer_response(&token, None).map_err(OAuthServerException::unexpected)
 }
 
 /// `PasswordGrant::respondToAccessTokenRequest()`.
@@ -458,16 +454,16 @@ async fn password_grant(
     })?;
     let user = validate(username, password, client.clone())
         .await
-        .map_err(|error| server_error(&error))?
+        .map_err(OAuthServerException::unexpected)?
         .ok_or_else(OAuthServerException::invalid_credentials)?;
     let scopes = finalize_scopes(scopes, "password", &client);
     let token = issue_access_token(config.tokens_expire_in, &client, Some(user.to_string()), scopes)
         .await
-        .map_err(|error| server_error(&error))?;
+        .map_err(OAuthServerException::unexpected)?;
     let refresh = issue_refresh_token(&token, &client, config)
         .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, refresh).map_err(|error| server_error(&error))
+        .map_err(OAuthServerException::unexpected)?;
+    bearer_response(&token, refresh).map_err(OAuthServerException::unexpected)
 }
 
 #[derive(Debug, Deserialize)]
@@ -510,7 +506,7 @@ async fn refresh_token_grant(
         .filter(RefreshToken::revoked.eq(false))
         .first()
         .await
-        .map_err(|error| server_error(&error))?
+        .map_err(OAuthServerException::unexpected)?
         .is_none();
     if revoked {
         return Err(OAuthServerException::invalid_refresh_token(Some(
@@ -532,31 +528,29 @@ async fn refresh_token_grant(
     let scopes = finalize_scopes(scopes, "refresh_token", &client);
 
     // `revokeRefreshToken()`, only when the token wasn't revoked yet, so two concurrent requests
-    // can't both rotate the same refresh token.
-    if config.revoke_refresh_token_after_use {
-        let claimed = RefreshToken::query()
-            .filter(RefreshToken::id.eq(old.refresh_token_id))
-            .filter(RefreshToken::revoked.eq(false))
-            .update()
-            .revoked(true)
-            .await
-            .map_err(|error| server_error(&error))?;
-        if claimed == 0 {
-            return Err(OAuthServerException::invalid_refresh_token(Some(
-                "Token has been revoked".to_owned(),
-            )));
+    // can't both rotate the same refresh token. It runs in one transaction with issuing the new
+    // tokens, so statements aren't run again after a lost connection, and a failure leaves the
+    // old tokens as they were.
+    let response = laravel::db::transaction(async |_| {
+        if config.revoke_refresh_token_after_use {
+            let claimed = RefreshToken::query()
+                .filter(RefreshToken::id.eq(old.refresh_token_id))
+                .filter(RefreshToken::revoked.eq(false))
+                .update()
+                .revoked(true)
+                .await?;
+            if claimed == 0 {
+                return Ok(None);
+            }
         }
-    }
-    revoke_access_token(&old.access_token_id)
-        .await
-        .map_err(|error| server_error(&error))?;
-    let token = issue_access_token(config.tokens_expire_in, &client, user_id, scopes)
-        .await
-        .map_err(|error| server_error(&error))?;
-    let refresh = issue_refresh_token(&token, &client, config)
-        .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, refresh).map_err(|error| server_error(&error))
+        revoke_access_token(&old.access_token_id).await?;
+        let token = issue_access_token(config.tokens_expire_in, &client, user_id, scopes).await?;
+        let refresh = issue_refresh_token(&token, &client, config).await?;
+        bearer_response(&token, refresh).map(Some)
+    })
+    .await
+    .map_err(OAuthServerException::unexpected)?;
+    response.ok_or_else(|| OAuthServerException::invalid_refresh_token(Some("Token has been revoked".to_owned())))
 }
 
 /// `AccessTokenRepository::revokeAccessToken()`.
@@ -622,19 +616,19 @@ async fn personal_access_grant(
         .ok_or_else(|| OAuthServerException::invalid_request("provider", None))?;
     let client = personal_access_client(Some(&provider))
         .await
-        .map_err(|error| server_error(&error))?;
+        .map_err(OAuthServerException::unexpected)?;
     let scopes = validate_scopes(request.param_or("scope", &config.default_scope).as_deref(), None)?;
     let scopes = finalize_scopes(scopes, "personal_access", &client);
     let token = issue_access_token(config.personal_access_tokens_expire_in, &client, Some(user_id), scopes)
         .await
-        .map_err(|error| server_error(&error))?;
+        .map_err(OAuthServerException::unexpected)?;
     Token::query()
         .filter(Token::id.eq(token.id.clone()))
         .update()
         .name(request.param("name"))
         .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, None).map_err(|error| server_error(&error))
+        .map_err(OAuthServerException::unexpected)?;
+    bearer_response(&token, None).map_err(OAuthServerException::unexpected)
 }
 
 #[cfg(test)]

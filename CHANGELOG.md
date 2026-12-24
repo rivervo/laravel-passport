@@ -2,11 +2,19 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.6.0 — 2026-12-24
+
+### Security
+
+- Unexpected failures, such as a failed query or an unreadable key, no longer put their text (SQL, connection, driver or key path) in OAuth error responses. They're reported through `laravel::report`, and the client gets `server_error` with league's generic description, as PHP's exception handler gives a generic 500 outside debug mode. On PostgreSQL a client could cause such a failure with a NUL byte in `device_code`. Thanks @tpharaoh for the report and the fix.
 
 ### Changed
 
-- Requires laravel-rust 0.5 (`laravel-rust = "0.5"`, `laravel-rust-http = "0.5"`). The crate uses none of the APIs 0.5 changed, so its code doesn't change. Applications on laravel-rust 0.4 keep using 0.5.x. The lockfile moves to laravel-rust 0.5.0. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.5.0/docs/upgrade.md).
+- Requires laravel-rust 0.5 (`laravel-rust = "0.5"`, `laravel-rust-http = "0.5"`). The crate uses none of the APIs 0.5 changed. Applications on laravel-rust 0.4 keep using 0.5.x. Thanks @tpharaoh, #5. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.5.0/docs/upgrade.md).
+
+### Fixed
+
+- A failed authorization-code or device-code exchange no longer uses up the code (#6, thanks @tpharaoh). Marking the code used now runs in one transaction with issuing the tokens, so a failure rolls it back and the client can retry, as in league/oauth2-server, which revokes the code after issuing the tokens. The concurrent-exchange guard stays. The refresh token grant runs in a transaction too: a failed refresh leaves the old refresh and access tokens usable. In a transaction, laravel-rust 0.5 doesn't run a statement again after a lost connection, so a claim whose reply was lost no longer answers `invalid_grant`. laravel-rust delivers `AccessTokenCreated` and `RefreshTokenCreated` after the commit (listeners marked `at_dispatch` run inside the transaction), and drops them when the exchange fails.
 
 ## 0.5.0 — 2026-12-17
 

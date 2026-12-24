@@ -51,10 +51,6 @@ fn generate_user_code() -> String {
     code
 }
 
-fn server_error(error: &laravel::Error) -> OAuthServerException {
-    OAuthServerException::server_error(&error.to_string())
-}
-
 /// `POST /oauth/device/code`: `DeviceCodeGrant::respondToDeviceAuthorizationRequest()`.
 ///
 /// # Errors
@@ -80,7 +76,7 @@ pub async fn respond_to_device_authorization_request(
     let expires_at = laravel::now()
         .timestamp()
         .checked_add(SignedDuration::from_secs(CODE_TTL))
-        .map_err(|error| OAuthServerException::server_error(&error.to_string()))?;
+        .map_err(OAuthServerException::unexpected)?;
     let id = generate_unique_identifier();
     let user_code = generate_user_code();
     create!(DeviceCode {
@@ -95,7 +91,7 @@ pub async fn respond_to_device_authorization_request(
         expires_at: Some(expires_at),
     })
     .await
-    .map_err(|error| server_error(&error))?;
+    .map_err(OAuthServerException::unexpected)?;
     Ok(DeviceCodeResponse {
         device_code: id,
         user_code,
@@ -132,7 +128,7 @@ pub(crate) async fn device_code_grant(
         .filter(DeviceCode::revoked.eq(false))
         .first()
         .await
-        .map_err(|error| server_error(&error))?
+        .map_err(OAuthServerException::unexpected)?
     else {
         return Err(OAuthServerException::invalid_grant(""));
     };
@@ -155,7 +151,7 @@ pub(crate) async fn device_code_grant(
             last_polled_at: Some(now)
         })
         .await
-        .map_err(|error| server_error(&error))?;
+        .map_err(OAuthServerException::unexpected)?;
         if too_soon {
             return Err(OAuthServerException::slow_down(""));
         }
@@ -166,25 +162,27 @@ pub(crate) async fn device_code_grant(
     }
 
     let scopes = finalize_scopes(code.scope_list(), grant, &client);
-    // `revokeDeviceCode()`, done before issuing and only when the code wasn't revoked yet, so two
-    // concurrent polls can't both get tokens for the same code.
-    let claimed = DeviceCode::query()
-        .filter(DeviceCode::id.eq(code.id.clone()))
-        .filter(DeviceCode::revoked.eq(false))
-        .update()
-        .revoked(true)
-        .await
-        .map_err(|error| server_error(&error))?;
-    if claimed == 0 {
-        return Err(OAuthServerException::invalid_grant(""));
-    }
-    let token = issue_access_token(config.tokens_expire_in, &client, Some(user_id.to_string()), scopes)
-        .await
-        .map_err(|error| server_error(&error))?;
-    let refresh = crate::server::issue_refresh_token(&token, &client, config)
-        .await
-        .map_err(|error| server_error(&error))?;
-    bearer_response(&token, refresh).map_err(|error| server_error(&error))
+    // `revokeDeviceCode()`, only when the code wasn't revoked yet, so two concurrent polls can't
+    // both get tokens for the same code. It runs in one transaction with issuing the tokens: league
+    // revokes the code after issuing them, so a failure leaves the code usable, and statements in a
+    // transaction aren't run again after a lost connection.
+    let response = laravel::db::transaction(async |_| {
+        let claimed = DeviceCode::query()
+            .filter(DeviceCode::id.eq(code.id.clone()))
+            .filter(DeviceCode::revoked.eq(false))
+            .update()
+            .revoked(true)
+            .await?;
+        if claimed == 0 {
+            return Ok(None);
+        }
+        let token = issue_access_token(config.tokens_expire_in, &client, Some(user_id.to_string()), scopes).await?;
+        let refresh = crate::server::issue_refresh_token(&token, &client, config).await?;
+        bearer_response(&token, refresh).map(Some)
+    })
+    .await
+    .map_err(OAuthServerException::unexpected)?;
+    response.ok_or_else(|| OAuthServerException::invalid_grant(""))
 }
 
 fn json_response<T: Serialize>(value: &T) -> Response {

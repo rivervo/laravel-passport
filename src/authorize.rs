@@ -246,7 +246,7 @@ pub async fn complete_authorization_request(
         .with_redirect(Some(make_redirect_uri(&final_redirect_uri, &params, delimiter)), false));
     }
 
-    let server_error = |error: laravel::Error| OAuthServerException::server_error(&error.to_string());
+    let server_error = |error: laravel::Error| OAuthServerException::unexpected(error);
     let client = crate::server::find_active_client(&request.client_id)
         .await
         .map_err(server_error)?
@@ -273,7 +273,7 @@ pub async fn complete_authorization_request(
         let expires_at = laravel::now()
             .timestamp()
             .checked_add(laravel::time::SignedDuration::from_secs(CODE_TTL))
-            .map_err(|error| OAuthServerException::server_error(&error.to_string()))?;
+            .map_err(OAuthServerException::unexpected)?;
         create!(AuthCode {
             id: code_id.clone(),
             user_id: user_id.parse::<i64>().unwrap_or_default(),

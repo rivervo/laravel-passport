@@ -814,3 +814,191 @@ async fn a_refresh_token_rotates_once_under_concurrent_requests(app: Application
     assert_eq!(succeeded, 1);
     Ok(())
 }
+
+#[laravel::test(app = app)]
+async fn an_unexpected_failure_is_reported_but_not_described_to_the_client(app: Application) -> laravel::Result<()> {
+    let user = user().await;
+    let client = ClientRepository
+        .create_authorization_code_grant_client(
+            "Third party",
+            &["https://third.party/callback".to_owned()],
+            false,
+            None,
+            false,
+        )
+        .await?;
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    let url = format!(
+        "/oauth/authorize?{}",
+        query(&[
+            ("client_id", client.client.id.to_string().as_str()),
+            ("redirect_uri", "https://third.party/callback"),
+            ("response_type", "code"),
+            ("scope", "place-orders"),
+            ("state", "xyz"),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+        ])
+    );
+
+    app.get(&url).await.assert_status(401);
+    let login = app.get(format!("/login/{}", user.id)).await;
+    let consent = app.get(&url).with_cookies_from(&login).await;
+    consent.assert_ok().assert_see("consent for Third party: place-orders");
+    let auth_token = consent.text().split("token=").nth(1).unwrap().trim().to_owned();
+
+    let approved = app
+        .post("/oauth/authorize")
+        .form([("auth_token", auth_token.as_str())])
+        .with_cookies_from(&consent)
+        .await;
+    approved.assert_redirect();
+    let location = approved.header("location").unwrap().to_owned();
+    assert!(location.starts_with("https://third.party/callback?"));
+    assert_eq!(location_param(&location, "state").as_deref(), Some("xyz"));
+    let code = location_param(&location, "code").unwrap();
+
+    laravel::db::query!(
+        "CREATE TRIGGER fail_token BEFORE INSERT ON oauth_access_tokens BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+    )
+    .statement()
+    .await?;
+    let response = app
+        .post("/oauth/token")
+        .form([
+            ("grant_type", "authorization_code"),
+            ("client_id", client.client.id.to_string().as_str()),
+            ("redirect_uri", "https://third.party/callback"),
+            ("code_verifier", verifier),
+            ("code", code.as_str()),
+        ])
+        .await;
+
+    response
+        .assert_status(500)
+        .assert_json_path("error", "server_error")
+        .assert_json_path(
+            "error_description",
+            "The authorization server encountered an unexpected condition which prevented it from fulfilling the request.",
+        );
+    assert!(!response.text().contains("simulated failure"), "{}", response.text());
+
+    // The failed exchange didn't use up the code: league revokes it after issuing the tokens.
+    laravel::db::query!("DROP TRIGGER fail_token").statement().await?;
+    app.post("/oauth/token")
+        .form([
+            ("grant_type", "authorization_code"),
+            ("client_id", client.client.id.to_string().as_str()),
+            ("redirect_uri", "https://third.party/callback"),
+            ("code_verifier", verifier),
+            ("code", code.as_str()),
+        ])
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+async fn fail_token_inserts() -> laravel::Result<()> {
+    laravel::db::query!(
+        "CREATE TRIGGER fail_token BEFORE INSERT ON oauth_access_tokens BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_failed_device_code_exchange_leaves_the_code_usable(app: Application) -> laravel::Result<()> {
+    let user = user().await;
+    let client = ClientRepository
+        .create_device_authorization_grant_client("TV", false, None)
+        .await?;
+    let id = client.client.id.to_string();
+    let id = id.as_str();
+    let codes = app
+        .post("/oauth/device/code")
+        .form([("client_id", id), ("scope", "check-status")])
+        .await;
+    let device_code = codes.json()["device_code"].as_str().unwrap().to_owned();
+    let user_code = codes.json()["user_code"].as_str().unwrap().to_owned();
+    let login = app.get(format!("/login/{}", user.id)).await;
+    let consent = app
+        .get(format!("/oauth/device/authorize?user_code={user_code}"))
+        .with_cookies_from(&login)
+        .await;
+    let auth_token = consent.text().split("token=").nth(1).unwrap().trim().to_owned();
+    app.post("/oauth/device/authorize")
+        .form([("auth_token", auth_token.as_str())])
+        .with_cookies_from(&consent)
+        .await
+        .assert_redirect_to("/oauth/device");
+    let poll = || {
+        app.post("/oauth/token").form([
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", id),
+            ("device_code", device_code.as_str()),
+        ])
+    };
+
+    fail_token_inserts().await?;
+    poll()
+        .await
+        .assert_status(500)
+        .assert_json_path("error", "server_error");
+    laravel::db::query!("DROP TRIGGER fail_token").statement().await?;
+
+    poll().await.assert_ok();
+    poll()
+        .await
+        .assert_status(400)
+        .assert_json_path("error", "invalid_grant");
+    Ok(())
+}
+
+#[laravel::test(app = app)]
+async fn a_failed_refresh_leaves_the_refresh_token_usable(app: Application) -> laravel::Result<()> {
+    user().await;
+    let client = ClientRepository
+        .create_password_grant_client("App", Some("users"), true)
+        .await?;
+    let id = client.client.id.to_string();
+    let id = id.as_str();
+    let secret = client.plain_secret.as_deref().unwrap();
+    let response = app
+        .post("/oauth/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", id),
+            ("client_secret", secret),
+            ("username", "taylor@laravel.com"),
+            ("password", "secret"),
+        ])
+        .await;
+    let access = token_of(&response);
+    let refresh = response.json()["refresh_token"].as_str().unwrap().to_owned();
+    let request = || {
+        app.post("/oauth/token").form([
+            ("grant_type", "refresh_token"),
+            ("client_id", id),
+            ("client_secret", secret),
+            ("refresh_token", refresh.as_str()),
+        ])
+    };
+
+    fail_token_inserts().await?;
+    request()
+        .await
+        .assert_status(500)
+        .assert_json_path("error", "server_error");
+    laravel::db::query!("DROP TRIGGER fail_token").statement().await?;
+    // The rollback also kept the old access token.
+    app.get("/api/me")
+        .header("authorization", format!("Bearer {access}"))
+        .await
+        .assert_ok();
+
+    request().await.assert_ok();
+    request().await.assert_status(400);
+    Ok(())
+}
