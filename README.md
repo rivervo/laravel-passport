@@ -157,6 +157,8 @@ cargo test --all-features
 - The `laravel_token` cookie lives two hours and is encrypted by `EncryptCookies`; PHP takes the session lifetime.
 - The authorization request waits in the session as JSON instead of a serialized PHP object.
 - Laravel Rust has one session guard, so `Passport::actingAs()` has no guard argument and the `passport.guard` setting isn't needed.
+- Exchanging an authorization code, a device code or a refresh token is atomic: marking it used and issuing the new tokens run in one transaction. If issuing fails, nothing is revoked, so the client may retry with the same code, and after a failed refresh the old refresh token and access token stay valid. League revokes a refresh token (and the old access token) before issuing the new ones, so in PHP a failed refresh leaves the client without a usable refresh token. Two concurrent requests still can't both exchange the same code or refresh token.
+- Unexpected failures (a failed query, an unreadable key) answer `server_error` with league's generic description and are reported, without their text. PHP leaves them to Laravel's exception handler, a generic 500 outside debug mode.
 - Custom models (`useClientModel()` and the others), a custom access token entity and response type, `Passport::$clientUuids = false` and cookie serialization settings aren't offered: the default schema and behaviour are what the port provides.
 
 ## License
