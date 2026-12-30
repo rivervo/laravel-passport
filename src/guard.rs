@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use laravel::auth::{Authenticatable, AuthenticateVia, RequestGuard};
+use laravel::auth::{Authenticatable, AuthenticateVia, RequestGuard, Scopes};
 use laravel::http::{Middleware, Next, Request, Response};
 use laravel::model::{__query, Model};
 use laravel::str::Uuid;
@@ -261,7 +261,7 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
         if let Ok(acting) = laravel::resolve::<crate::testing::ActingAs>().await
             && let Some((user, token)) = acting.user::<U>()
         {
-            set_current_access_token(&token);
+            authenticated_with(request, &token);
             return Ok(Some(user));
         }
         if request.bearer_token().is_some() {
@@ -297,7 +297,7 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
             };
             let user = __query::<U>().find(key).await?;
             if user.is_some() {
-                set_current_access_token(&token);
+                authenticated_with(request, &token);
             }
             return Ok(user);
         }
@@ -311,11 +311,30 @@ impl<U: Authenticatable + Model> RequestGuard for TokenGuard<U> {
             };
             let user = __query::<U>().find(key).await?;
             if user.is_some() {
-                set_current_access_token(&AccessToken::Transient);
+                authenticated_with(request, &AccessToken::Transient);
             }
             return Ok(user);
         }
         Ok(None)
+    }
+}
+
+/// Keeps the token the request was authenticated with, for [`current_access_token`], and gives
+/// Laravel its scopes as the request's `Scopes`. Laravel's own scope checks, such as the
+/// `token_can` that `#[derive(Authenticatable)]` adds to a user type and `RequireScopes`, read
+/// them, and allow every scope without them.
+fn authenticated_with(request: &mut Request, token: &AccessToken) {
+    set_current_access_token(token);
+    request.extensions_mut().insert(scopes(token));
+}
+
+/// The token's scopes, as Laravel's: every scope for the cookie's token and a token with `*`.
+/// Laravel's list has no inherited scopes, so with them on, `admin` doesn't grant `admin:read`
+/// to Laravel's checks.
+fn scopes(token: &AccessToken) -> Scopes {
+    match token {
+        AccessToken::Transient => Scopes::All,
+        AccessToken::Bearer { oauth_scopes, .. } => oauth_scopes.iter().map(String::as_str).collect(),
     }
 }
 

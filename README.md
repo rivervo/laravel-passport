@@ -97,7 +97,9 @@ route.middleware(laravel_passport::authenticate::<User>()).group(|route| {
 });
 ```
 
-The guard authenticates the `Authorization: Bearer` token or the `laravel_token` cookie. In a handler, `user.token()` is the token, `user.token_can("place-orders")` checks a scope, and `laravel_passport::client(&request)` is the token's client.
+The guard authenticates the `Authorization: Bearer` token or the `laravel_token` cookie. In a handler, `user.token()` is the token, `HasApiTokens::token_can(&user, "place-orders")` checks a scope, and `laravel_passport::client(&request)` is the token's client.
+
+Laravel Rust's `Authenticatable` has a `token_can` method too, hence the full path. On a type that implements `Authenticatable` by hand, `user.token_can(..)` doesn't compile. On a type that derives it, `user.token_can(..)` is Laravel's method: the guard gives Laravel the token's scopes, so it agrees with Passport's for a user from `request.user()` (or `Authenticated<User>`) behind `authenticate`, except that it doesn't know inherited scopes (`PassportConfig::with_inherited_scopes`). Elsewhere, such as in a job or a test without a request, it **allows every scope**, where Passport's allows none. `token_cant` is Passport's alone.
 
 ## Token scopes
 

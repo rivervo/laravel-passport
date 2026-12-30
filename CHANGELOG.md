@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.7.0 — 2026-12-30
+
+### Changed
+
+- Requires laravel-rust 0.7 (`laravel-rust = "0.7"`, `laravel-rust-http = "0.7"`), skipping 0.6. The `oauth_*` tables keep their explicit names, and none of them has an IP address column. The password grant checks the password itself, without Laravel's `attempt`, so laravel-rust 0.6's login throttling doesn't apply to it, as league/oauth2-server has none. Applications on laravel-rust 0.5 keep using 0.6.x. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.7.0/docs/upgrade.md), through its 0.6 section.
+- **`token_can` on the user.** laravel-rust 0.6 added its own `token_can` to `Authenticatable`, and `#[derive(Authenticatable)]` adds it to the user type. On a derived user, `user.token_can(..)` now calls Laravel's method. The `passport` guard now gives Laravel the token's scopes as the request's `Scopes` (every scope for the `laravel_token` cookie and for a token with `*`), so on a route behind `laravel_passport::authenticate` it answers as Passport does, and Laravel's `RequireScopes` sees the scopes too. Laravel's method doesn't know inherited scopes (`with_inherited_scopes`), and outside such a request, as in a job or a test without a request, it allows every scope. Call `HasApiTokens::token_can(&user, ..)` to get Passport's answer everywhere. On a type that implements `Authenticatable` by hand, `user.token_can(..)` no longer compiles; write the same. `token_cant` is unchanged.
+- Dependency updates in the lockfile, including tokio 1.55.1, reqwest 0.13.6 and thiserror 2.0.27.
+
 ## 0.6.0 — 2026-12-24
 
 ### Security

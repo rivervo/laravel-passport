@@ -48,7 +48,11 @@ async fn log_in(auth: laravel::auth::Auth<User>, Params(id): Params<i64>) -> lar
 
 async fn me(user: Authenticated<User>) -> String {
     let token = user.token().map(|token| token.transient());
-    format!("{} {:?} {}", user.email, token, user.token_can("place-orders"))
+    // `user.token_can` is the method `#[derive(Authenticatable)]` adds, which reads the scopes
+    // the guard gives Laravel; Passport's own must agree with it.
+    let laravel = user.token_can("place-orders");
+    assert_eq!(laravel, HasApiTokens::token_can(&*user, "place-orders"));
+    format!("{} {:?} {laravel}", user.email, token)
 }
 
 /// SQLite in memory, or the database in `PASSPORT_TEST_DATABASE_URL`, such as a PostgreSQL one

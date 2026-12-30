@@ -73,13 +73,19 @@ pub trait HasApiTokens: Authenticatable + Model {
     }
 
     /// Whether the current token has a scope: `tokenCan()`.
+    ///
+    /// Call it as `HasApiTokens::token_can(&user, scope)`. Laravel Rust's `Authenticatable` has a
+    /// `token_can` too, so `user.token_can(..)` is ambiguous for a type that implements
+    /// `Authenticatable` by hand, and is Laravel's method for one that derives it. The two agree
+    /// on a user from `request.user()` behind [`authenticate`](crate::authenticate) without
+    /// inherited scopes, but elsewhere Laravel's allows every scope.
     fn token_can(&self, scope: &str) -> bool {
         current_access_token().is_some_and(|token| token.can(scope))
     }
 
     /// `tokenCant()`.
     fn token_cant(&self, scope: &str) -> bool {
-        !self.token_can(scope)
+        !HasApiTokens::token_can(self, scope)
     }
 
     /// Creates a personal access token: `createToken()`.
